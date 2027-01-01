@@ -50,6 +50,7 @@ import {
 
 import api from "./lib/api";
 import CreatorsPage from "./pages/CreatorsPage";
+import RankingsPage from "./pages/RankingsPage";
 
 interface ApiResponse<T> {
   success: boolean;
@@ -183,6 +184,7 @@ const navigation = [
   { label: "Creators", path: "/creators", icon: Users },
   { label: "Posts", path: "/posts", icon: Video },
   { label: "Engagement", path: "/engagement", icon: Activity },
+  { label: "Trending", path: "/rankings", icon: TrendingUp },
   { label: "Anomalies", path: "/anomalies", icon: AlertTriangle },
   { label: "Reports", path: "/reports", icon: BarChart3 },
 ];
@@ -192,6 +194,7 @@ const pageDescriptions: Record<string, string> = {
   "/creators": "Manage and understand creator performance.",
   "/posts": "Explore content performance across platforms.",
   "/engagement": "Understand audience engagement over time.",
+  "/rankings": "Compare creator follower growth across platforms.",
   "/anomalies": "Monitor unusual changes in creator metrics.",
   "/reports": "Explore and prepare analytics reports.",
 };
@@ -1358,6 +1361,7 @@ function App() {
         <main className="mx-auto max-w-[1600px] p-5 sm:p-8">
           <Routes>
             <Route path="/" element={<OverviewPage />} />
+            <Route path="/rankings" element={<RankingsPage />} />
             <Route
               path="/creators"
               element={<CreatorsPage />}
