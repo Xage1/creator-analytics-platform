@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
 
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
 
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
 
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
 
     volumes:
       - redis_data:/data
@@ -70,11 +70,11 @@ services:
         condition: service_healthy
 
     environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
 
     ports:
-      - "5050:80"
+      - "127.0.0.1:5050:80"
 
     volumes:
       - pgadmin_data:/var/lib/pgadmin

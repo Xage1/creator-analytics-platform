@@ -3,3 +3,9 @@ node_modules
 .env
 
 /generated/prisma
+
+# Generated build output and private local environment variants
+**/dist/
+packages/database/src/generated/
+.env.*
+!.env.example

@@ -187,3 +187,36 @@ This project is intended to process publicly available data and does not bypass 
 ## 👨‍💻 Author
 
 Built as a backend and data engineering portfolio project focused on scalable scraping systems, analytics pipelines, ML-driven insights, and real-time processing.
+
+### Local infrastructure and integration checks
+
+Use Node.js 22 or newer. The root `.env` is the shared local configuration;
+existing process variables take precedence. The database build regenerates
+the Prisma client for the current OS and copies it into the compiled package.
+The API and seed scripts read the root file rather than a workspace duplicate.
+
+```bash
+npm ci
+npm run dev:configure
+# If a new .env was generated, choose unique local passwords and update DATABASE_URL.
+docker compose up -d
+npm run db:migrate
+npm run build
+npm start
+```
+
+Local host ports: PostgreSQL 5434, Redis 6380, pgAdmin 5050, API 3200.
+For previously configured pgAdmin instances, `npm run dev:configure` replaces
+the obsolete `admin@creator.local` login in the root file without changing any
+password. Run `docker compose up -d --no-deps --force-recreate pgadmin` to
+apply that configuration. PostgreSQL's existing role password is not changed
+by editing `.env`. Use the root database URL or explicit project-specific
+`psql -h 127.0.0.1 -p 5434 -U postgres -d creator_analytics` arguments, not
+global PostgreSQL connection variables that interfere with other projects.
+
+`npm run test:config` runs the local configuration regression tests.
+The CAP integration workflow creates an isolated PostgreSQL 17 service,
+applies versioned migrations, builds cleanly, and exercises the HTTP API
+using `npm run test:integration`. That command requires an explicitly
+provided `CAP_TEST_DATABASE_URL` targeting a local `creator_analytics_test`
+database. Never point integration tests or test migrations at a real database.

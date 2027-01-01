@@ -1,7 +1,8 @@
 import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
 
 dotenv.config({
-  path: "packages/database/.env"
+  path: fileURLToPath(new URL("../.env", import.meta.url))
 });
 
 const { prisma } = await import("@creator/database");

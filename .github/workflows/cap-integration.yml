@@ -1,0 +1,41 @@
+name: CAP integration
+on:
+  push:
+    branches: ['engineering/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cap_test
+          POSTGRES_PASSWORD: cap_test_local_ci
+          POSTGRES_DB: creator_analytics_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U cap_test -d creator_analytics_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://cap_test:cap_test_local_ci@127.0.0.1:55432/creator_analytics_test
+      CAP_TEST_DATABASE_URL: postgresql://cap_test:cap_test_local_ci@127.0.0.1:55432/creator_analytics_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:config
+      - run: npm run build
+      - run: node packages/database/scripts/run-prisma.mjs migrate deploy
+      - run: npm run test:integration
