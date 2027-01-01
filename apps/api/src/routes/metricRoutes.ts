@@ -16,7 +16,10 @@ const metricTypes = [
 
 const nonNegativeBigInt = z
   .union([
-    z.string().regex(/^\d+$/, "Must be a non-negative integer."),
+    z.string().regex(/^\d+$/, "Must be a non-negative integer.").refine(
+      (value) => /^\d+$/.test(value) && BigInt(value) <= 9223372036854775807n,
+      "Must fit in a PostgreSQL signed BIGINT.",
+    ),
     z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   ])
   .nullable()
