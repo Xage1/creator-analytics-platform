@@ -111,4 +111,81 @@ test("PostgreSQL-backed creator, post, metric and engagement lifecycle", async (
     const accountHistory = await request("GET", `/api/metrics/creator/${creatorId}`);
     assert.equal(accountHistory.pagination.total, 1);
   });
+  await t.test("trending ranks fresh account snapshots using exact follower growth", async () => {
+    const start = "2026-01-08T12:00:00.000Z";
+    const end = "2026-01-15T12:00:00.000Z";
+    const createRankCreator = async (name, isActive = true) =>
+      prisma.creator.create({ data: { platformId, externalId: name, username: name, isActive } });
+    const metric = async (id, followers, capturedAt, post = null) =>
+      prisma.metricSnapshot.create({
+        data: { creatorId: id, postId: post, followerCount: BigInt(followers), capturedAt: new Date(capturedAt) },
+      });
+    const b = await createRankCreator("rank-b");
+    const zero = await createRankCreator("rank-zero");
+    const large = await createRankCreator("rank-large");
+    const stale = await createRankCreator("rank-stale");
+    const staleLatest = await createRankCreator("rank-stale-latest");
+    const inactive = await createRankCreator("rank-inactive", false);
+    const declining = await createRankCreator("rank-declining");
+    const tied = await createRankCreator("rank-tied");
+    const tiedAgain = await createRankCreator("rank-tied-again");
+    for (const [id, baseline, latest] of [
+      [creatorId, "100", "150"],
+      [b.id, "200", "250"],
+      [zero.id, "0", "70"],
+      [large.id, "9007199254740993", "9007199254740994"],
+      [inactive.id, "1", "10000"],
+      [declining.id, "100", "90"],
+      [tied.id, "200", "300"],
+      [tiedAgain.id, "200", "300"],
+    ]) {
+      await metric(id, baseline, start);
+      await metric(id, latest, end);
+    }
+    await metric(stale.id, 1, "2026-01-06T12:00:00.000Z");
+    await metric(stale.id, 10000, end);
+    await metric(staleLatest.id, 1, start);
+    await metric(staleLatest.id, 10000, "2026-01-13T12:00:00.000Z");
+    await metric(creatorId, 9999, end, postId);
+    await metric(creatorId, 9999, "2026-01-16T12:00:00.000Z");
+    await prisma.metricSnapshot.create({
+      data: { creatorId, followerCount: null, capturedAt: new Date(end), totalLikes: 9999n },
+    });
+
+    const params = new URLSearchParams({ platformId, asOf: end, period: "WEEKLY" });
+    const rankingUrl = `/api/rankings/trending?${params}`;
+    const rate = await request("GET", rankingUrl);
+    const tiedIds = [tied.id, tiedAgain.id].sort();
+    assert.deepEqual(rate.data.map(row => row.creatorId), [...tiedIds, creatorId, b.id, large.id]);
+    assert.deepEqual(rate.data.map(row => row.rank), [1, 2, 3, 4, 5]);
+    assert.equal(rate.window.periodStart, start);
+    assert.equal(rate.data[2].currentFollowers, "150");
+    assert.equal(rate.data[2].followerGrowth, "50");
+    assert.equal(Number(rate.data[2].growthPercent), 50);
+    assert.equal(rate.data[4].currentFollowers, "9007199254740994");
+    assert.equal(rate.data[4].followerGrowth, "1");
+    assert.ok(Number(rate.data[4].growthPercent) > 0);
+    assert.equal(rate.data[2].baselineCapturedAt, start);
+    assert.equal(rate.data[2].currentCapturedAt, end);
+
+    const absolute = await request("GET", rankingUrl + "&sortBy=followerGrowth");
+    assert.deepEqual(absolute.data.map(row => row.creatorId), [...tiedIds, zero.id, creatorId, b.id, large.id]);
+    assert.equal(absolute.data[2].growthPercent, null);
+    const limited = await request("GET", rankingUrl + "&limit=2");
+    assert.deepEqual(limited.data.map(row => row.creatorId), tiedIds);
+    const filtered = await request("GET", `/api/rankings/trending?platformId=${randomUUID()}&asOf=${encodeURIComponent(end)}`);
+    assert.deepEqual(filtered.data, []);
+  });
+  await t.test("trending validates window parameters and returns empty results for missing snapshots", async () => {
+    await request("GET", "/api/rankings/trending?period=YEARLY", undefined, 400);
+    await request("GET", "/api/rankings/trending?sortBy=unknown", undefined, 400);
+    await request("GET", "/api/rankings/trending?limit=101", undefined, 400);
+    await request("GET", "/api/rankings/trending?asOf=not-a-date", undefined, 400);
+    await request("GET", "/api/rankings/trending?maxSnapshotAgeHours=0", undefined, 400);
+    const daily = await request("GET", `/api/rankings/trending?platformId=${platformId}&period=DAILY&asOf=2026-02-01T12%3A00%3A00Z`);
+    assert.equal(daily.window.periodStart, "2026-01-31T12:00:00.000Z");
+    assert.deepEqual(daily.data, []);
+    const monthly = await request("GET", `/api/rankings/trending?platformId=${platformId}&period=MONTHLY&asOf=2026-02-01T12%3A00%3A00Z`);
+    assert.equal(monthly.window.periodStart, "2026-01-02T12:00:00.000Z");
+  });
 });

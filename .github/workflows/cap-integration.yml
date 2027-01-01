@@ -3,7 +3,7 @@ on:
   push:
     branches: ['engineering/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'engineering/**']
 
 permissions:
   contents: read
@@ -37,5 +37,6 @@ jobs:
       - run: npm ci
       - run: npm run test:config
       - run: npm run build
+      - run: npm run build --workspace=@creator/dashboard
       - run: node packages/database/scripts/run-prisma.mjs migrate deploy
       - run: npm run test:integration

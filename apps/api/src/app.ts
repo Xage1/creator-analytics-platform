@@ -10,6 +10,7 @@ import engagementRoutes from "./routes/engagementRoutes.js";
 import postRoutes from "./routes/postRoutes.js";
 import metricRoutes from "./routes/metricRoutes.js";
 import anomalyRoutes from "./routes/anomalyRoutes.js";
+import rankingRoutes from "./routes/rankingRoutes.js";
 
 import {
   errorHandler,
@@ -69,6 +70,7 @@ app.use("/api/engagement", engagementRoutes);
 app.use("/api/posts", postRoutes);
 app.use("/api/metrics", metricRoutes);
 app.use("/api/anomalies", anomalyRoutes);
+app.use("/api/rankings", rankingRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
