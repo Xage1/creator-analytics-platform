@@ -11,12 +11,15 @@
     "db:migrate": "npm run migrate --workspace=@creator/database",
     "db:studio": "npm run studio --workspace=@creator/database",
     "db:seed": "npm run build --workspace=@creator/database && tsx scripts/seed.mts",
-    "build": "npm run build --workspace=@creator/database && npm run build --workspace=@creator/api",
+    "build": "npm run build --workspace=@creator/database && npm run build --workspace=@creator/api && npm run build --workspace=@creator/scraper",
     "dev": "npm run build --workspace=@creator/database && npm run dev --workspace=@creator/api",
     "start": "npm run start --workspace=@creator/api",
     "test:integration": "node --test apps/api/test/integration.test.mjs",
     "dev:configure": "node scripts/configure-local.mjs",
-    "test:config": "node --test scripts/configure-local.test.mjs"
+    "test:config": "node --test scripts/configure-local.test.mjs",
+    "scraper:worker": "npm run worker --workspace=@creator/scraper",
+    "scraper:enqueue": "npm run enqueue --workspace=@creator/scraper",
+    "test:ingestion": "node --test apps/scraper/test/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
