@@ -254,9 +254,9 @@ model AnomalyEvent {
   /// Metric that triggered the anomaly
   metricName String @db.VarChar(100)
 
-  expectedValue Decimal? @db.Decimal(20, 4)
-  observedValue Decimal? @db.Decimal(20, 4)
-  changePercent Decimal? @db.Decimal(10, 4)
+  expectedValue Decimal? @db.Decimal(24, 4)
+  observedValue Decimal? @db.Decimal(24, 4)
+  changePercent Decimal? @db.Decimal(26, 4)
 
   description String? @db.Text
   metadata    Json?   @db.JsonB

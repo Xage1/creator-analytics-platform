@@ -9,6 +9,7 @@ import { Prisma, prisma } from "@creator/database";
 import { z } from "zod";
 
 const router = Router();
+const CalculationDecimal = Prisma.Decimal.clone({ precision: 48 });
 
 const severityValues = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;
 const statusValues = ["OPEN", "ACKNOWLEDGED", "RESOLVED", "IGNORED"] as const;
@@ -111,7 +112,7 @@ function getMetricValue(
     engagementRate: Prisma.Decimal | null;
   },
   metricName: MetricName
-): number | null {
+): Prisma.Decimal | null {
   let value: bigint | Prisma.Decimal | null;
 
   switch (metricName) {
@@ -145,20 +146,20 @@ function getMetricValue(
     return null;
   }
 
-  const numericValue = Number(value.toString());
+  const numericValue = new CalculationDecimal(value.toString());
 
-  return Number.isFinite(numericValue) ? numericValue : null;
+  return numericValue.isFinite() ? numericValue : null;
 }
 
-function determineSeverity(changeMagnitude: number) {
-  if (changeMagnitude >= 200) return "CRITICAL" as const;
-  if (changeMagnitude >= 100) return "HIGH" as const;
-  if (changeMagnitude >= 50) return "MEDIUM" as const;
+function determineSeverity(changeMagnitude: Prisma.Decimal) {
+  if (changeMagnitude.gte(200)) return "CRITICAL" as const;
+  if (changeMagnitude.gte(100)) return "HIGH" as const;
+  if (changeMagnitude.gte(50)) return "MEDIUM" as const;
   return "LOW" as const;
 }
 
-function getEventType(changePercent: number) {
-  return changePercent > 0 ? "METRIC_INCREASE" : "METRIC_DECREASE";
+function getEventType(changePercent: Prisma.Decimal) {
+  return changePercent.gt(0) ? "METRIC_INCREASE" : "METRIC_DECREASE";
 }
 
 /**
@@ -181,8 +182,9 @@ router.post(
         creatorId,
         thresholdPercent,
         lookbackDays,
-        metrics,
+        metrics: requestedMetrics,
       } = parsed.data;
+      const metrics = [...new Set(requestedMetrics)];
 
       const creator = await prisma.creator.findUnique({
         where: { id: creatorId },
@@ -208,17 +210,19 @@ router.post(
         });
       }
 
-      const since = new Date();
-      since.setDate(since.getDate() - lookbackDays);
+      const now = new Date();
+      const since = new Date(now.getTime() - lookbackDays * 86_400_000);
 
       const snapshots = await prisma.metricSnapshot.findMany({
         where: {
           creatorId,
-          capturedAt: { gte: since },
+          capturedAt: { gte: since, lte: now },
         },
-        orderBy: {
-          capturedAt: "desc",
-        },
+        orderBy: [
+          { capturedAt: "desc" },
+          { createdAt: "desc" },
+          { id: "asc" },
+        ],
         take: 5000,
         select: {
           id: true,
@@ -262,7 +266,7 @@ router.post(
         for (const metricName of metrics) {
           const value = getMetricValue(snapshot, metricName);
 
-          if (value === null || value < 0) {
+          if (value === null || value.lt(0)) {
             continue;
           }
 
@@ -284,10 +288,10 @@ router.post(
 
       for (const [key, observations] of history.entries()) {
         // Snapshots are already ordered newest first.
-        // Avoid comparing an observation with itself.
+        // Compare genuinely different observation times, not duplicate samples.
         const latest = observations[0];
         const previous = observations.find(
-          (snapshot) => snapshot.id !== latest.id
+          (snapshot) => snapshot.capturedAt.getTime() < latest.capturedAt.getTime()
         );
 
         if (!latest || !previous) {
@@ -302,7 +306,7 @@ router.post(
         if (
           previousValue === null ||
           observedValue === null ||
-          previousValue <= 0
+          previousValue.lte(0)
         ) {
           continue;
         }
@@ -310,13 +314,13 @@ router.post(
         comparisonsMade += 1;
 
         const changePercent =
-          ((observedValue - previousValue) / Math.abs(previousValue)) * 100;
+          observedValue.minus(previousValue).times(100).div(previousValue);
 
-        const magnitude = Math.abs(changePercent);
+        const magnitude = changePercent.abs();
 
         if (
-          !Number.isFinite(changePercent) ||
-          magnitude < thresholdPercent
+          !changePercent.isFinite() ||
+          magnitude.lt(thresholdPercent)
         ) {
           continue;
         }
@@ -327,57 +331,60 @@ router.post(
         const severity = determineSeverity(magnitude);
 
         const description =
-          `${metricName} ${changePercent > 0 ? "increased" : "decreased"} ` +
+          `${metricName} ${changePercent.gt(0) ? "increased" : "decreased"} ` +
           `by ${magnitude.toFixed(2)}% from ${previousValue} to ${observedValue}.`;
 
-        // Use the observation timestamp as the event timestamp.
-        // This makes repeated detection runs idempotent for the same
-        // creator, entity, metric, direction, and snapshot.
-        const existingEvent = await prisma.anomalyEvent.findFirst({
-          where: {
-            creatorId,
-            postId: latest.postId,
-            eventType,
-            metricName,
-            detectedAt: latest.capturedAt,
-          },
-        });
+        // Serialize competing detector requests for the same event identity.
+        // An advisory transaction lock avoids creating duplicate legacy events
+        // without destructively deduplicating previously recorded data.
+        const identity = {
+          creatorId,
+          postId: latest.postId,
+          eventType,
+          metricName,
+          detectedAt: latest.capturedAt,
+        };
+        const lockKey = JSON.stringify(identity);
+        const result = await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`
+            SELECT 1 AS locked FROM (
+              SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 0::bigint))
+            ) AS acquired
+          `;
+          const existingEvent = await tx.anomalyEvent.findFirst({
+            where: identity,
+            orderBy: { id: "asc" },
+          });
+          if (existingEvent) return { event: existingEvent, created: false };
 
-        if (existingEvent) {
-          existingEvents += 1;
-          detectedEvents.push(existingEvent);
-          continue;
-        }
-
-        const event = await prisma.anomalyEvent.create({
-          data: {
-            creatorId,
-            postId: latest.postId,
-            eventType,
-            severity,
-            status: "OPEN",
-            metricName,
-            expectedValue: previousValue.toString(),
-            observedValue: observedValue.toString(),
-            changePercent: changePercent.toFixed(4),
-            description,
-            detectedAt: latest.capturedAt,
-            metadata: {
-              baselineSnapshotId: previous.id,
-              observedSnapshotId: latest.id,
-              baselineCapturedAt: previous.capturedAt.toISOString(),
-              observedCapturedAt: latest.capturedAt.toISOString(),
-              baselineValue: previousValue.toString(),
+          const event = await tx.anomalyEvent.create({
+            data: {
+              ...identity,
+              severity,
+              status: "OPEN",
+              expectedValue: previousValue.toString(),
               observedValue: observedValue.toString(),
-              thresholdPercent,
-              lookbackDays,
-              entityType: latest.postId ? "POST" : "CREATOR",
+              changePercent: changePercent.toFixed(4),
+              description,
+              metadata: {
+                baselineSnapshotId: previous.id,
+                observedSnapshotId: latest.id,
+                baselineCapturedAt: previous.capturedAt.toISOString(),
+                observedCapturedAt: latest.capturedAt.toISOString(),
+                baselineValue: previousValue.toString(),
+                observedValue: observedValue.toString(),
+                thresholdPercent,
+                lookbackDays,
+                entityType: latest.postId ? "POST" : "CREATOR",
+              },
             },
-          },
-        });
+          });
+          return { event, created: true };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 
-        newEvents += 1;
-        detectedEvents.push(event);
+        if (result.created) newEvents += 1;
+        else existingEvents += 1;
+        detectedEvents.push(result.event);
       }
 
       return res.status(200).json({

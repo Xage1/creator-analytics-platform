@@ -11,7 +11,7 @@ if (!["localhost", "127.0.0.1", "[::1]"].includes(target.hostname) ||
   throw new Error("Integration tests require a local, dedicated creator_analytics_test database.");
 }
 process.env.DATABASE_URL = databaseUrl;
-const { prisma } = await import("@creator/database");
+const { Prisma, prisma } = await import("@creator/database");
 const { default: app } = await import("../dist/app.js");
 const suffix = randomUUID();
 let server;
@@ -187,5 +187,61 @@ test("PostgreSQL-backed creator, post, metric and engagement lifecycle", async (
     assert.deepEqual(daily.data, []);
     const monthly = await request("GET", `/api/rankings/trending?platformId=${platformId}&period=MONTHLY&asOf=2026-02-01T12%3A00%3A00Z`);
     assert.equal(monthly.window.periodStart, "2026-01-02T12:00:00.000Z");
+  });
+  await t.test("anomaly detection preserves large metrics and concurrent retries create one event", async () => {
+    const c = await prisma.creator.create({ data: { platformId, externalId: "anomaly-concurrent" } });
+    const now = Date.now();
+    const baseline = new Date(now - 2 * 3_600_000);
+    const latest = new Date(now - 3_600_000);
+    const max = 9223372036854775807n;
+    await prisma.metricSnapshot.createMany({
+      data: [
+        { creatorId: c.id, followerCount: 1n, capturedAt: baseline },
+        // Duplicate timestamp; this must not be treated as a distinct earlier measurement.
+        { creatorId: c.id, followerCount: 10n, capturedAt: latest, createdAt: baseline },
+        { creatorId: c.id, followerCount: max, capturedAt: latest, createdAt: latest },
+        { creatorId: c.id, followerCount: 1n, capturedAt: new Date(now + 3_600_000) },
+      ],
+    });
+    const params = { creatorId: c.id, lookbackDays: 1, thresholdPercent: 30, metrics: ["followerCount", "followerCount"] };
+    const runs = await Promise.all(Array.from({ length: 6 }, () =>
+      request("POST", "/api/anomalies/detect", params)
+    ));
+    assert.equal(runs.reduce((sum, result) => sum + result.detection.newEvents, 0), 1);
+    assert.equal(runs.reduce((sum, result) => sum + result.detection.existingEvents, 0), 5);
+    assert.ok(runs.every(result => result.detection.anomaliesDetected === 1 && result.detection.snapshotsExamined === 3));
+    const event = runs[0].data[0];
+    assert.equal(event.eventType, "METRIC_INCREASE");
+    assert.equal(event.severity, "CRITICAL");
+    assert.equal(event.expectedValue, "1");
+    assert.equal(event.observedValue, max.toString());
+    assert.ok(new Prisma.Decimal(event.changePercent).equals((max - 1n).toString() + "00"));
+    assert.ok(runs.every(result => result.data[0].id === event.id));
+    assert.equal(await prisma.anomalyEvent.count({ where: { creatorId: c.id } }), 1);
+    const acknowledged = await request("PATCH", `/api/anomalies/${event.id}/status`, { status: "ACKNOWLEDGED" });
+    assert.equal(acknowledged.data.status, "ACKNOWLEDGED");
+    const repeat = await request("POST", "/api/anomalies/detect", params);
+    assert.equal(repeat.data[0].status, "ACKNOWLEDGED");
+  });
+  await t.test("anomaly detector ignores unmeasured and same-time samples and correctly detects drops", async () => {
+    const c = await prisma.creator.create({ data: { platformId, externalId: "anomaly-drop" } });
+    const now = Date.now();
+    const latest = new Date(now - 30 * 60_000);
+    await prisma.metricSnapshot.createMany({
+      data: [
+        { creatorId: c.id, followerCount: 100n, totalLikes: 1n, capturedAt: new Date(now - 2 * 3_600_000) },
+        { creatorId: c.id, followerCount: 50n, totalViews: 500n, capturedAt: latest, createdAt: new Date(now - 60 * 60_000) },
+        { creatorId: c.id, followerCount: 50n, totalViews: 5n, capturedAt: latest, createdAt: latest },
+        { creatorId: c.id, followerCount: null, capturedAt: new Date(now - 60_000) },
+      ],
+    });
+    const result = await request("POST", "/api/anomalies/detect", {
+      creatorId: c.id, lookbackDays: 1, thresholdPercent: 30, metrics: ["followerCount", "totalLikes", "totalViews"],
+    });
+    assert.equal(result.detection.comparisonsMade, 1);
+    assert.equal(result.data.length, 1);
+    assert.equal(result.data[0].eventType, "METRIC_DECREASE");
+    assert.equal(result.data[0].severity, "MEDIUM");
+    assert.equal(result.data[0].changePercent, "-50");
   });
 });

@@ -36,3 +36,17 @@ GET /api/rankings/trending?period=WEEKLY&sortBy=followerGrowth&limit=10
 The response contains `success`, a ranked `data` array, and a `window` object
 with the effective period boundaries, sort, age tolerance and limit. A valid
 query with no qualified accounts returns an empty array, not a fabricated zero.
+
+## Anomaly detection
+
+`POST /api/anomalies/detect` compares the latest two distinct observed
+timestamps for each requested metric and account/post within the lookback.
+Future-dated, null, and negative measurements are ignored; a zero baseline
+has no meaningful percentage and is skipped. Same-timestamp samples are
+ordered deterministically but never compared against each other.
+
+The detector uses decimal arithmetic for the full signed BIGINT count range.
+Concurrent replays serialize on a PostgreSQL advisory transaction lock for
+the event identity (creator, post, metric, direction, observation timestamp),
+preserving existing event IDs and acknowledgement state. This protects the
+detector endpoint's writers; pre-existing duplicate rows are not deleted.
