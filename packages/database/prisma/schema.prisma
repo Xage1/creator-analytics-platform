@@ -192,6 +192,8 @@ model MetricSnapshot {
 
   createdAt DateTime @default(now())
 
+  ingestionReceipt IngestionReceipt?
+
   @@index([creatorId, capturedAt])
   @@index([postId, capturedAt])
   @@index([capturedAt])
@@ -301,4 +303,14 @@ model SentimentScore {
   @@index([postId])
   @@index([label, analyzedAt])
   @@index([analyzedAt])
+}
+
+
+/// Durable identity of an authorized source observation, independent of Redis retention.
+model IngestionReceipt {
+  eventKey    String @id @db.VarChar(64)
+  fingerprint String @db.VarChar(64)
+  snapshotId String @unique @db.Uuid
+  snapshot MetricSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
 }

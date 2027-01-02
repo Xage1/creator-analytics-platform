@@ -25,7 +25,17 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:8
+        ports:
+          - 56380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
+      CAP_TEST_REDIS_URL: redis://127.0.0.1:56380
       DATABASE_URL: postgresql://cap_test:cap_test_local_ci@127.0.0.1:55432/creator_analytics_test
       CAP_TEST_DATABASE_URL: postgresql://cap_test:cap_test_local_ci@127.0.0.1:55432/creator_analytics_test
     steps:
@@ -40,3 +50,4 @@ jobs:
       - run: npm run build --workspace=@creator/dashboard
       - run: node packages/database/scripts/run-prisma.mjs migrate deploy
       - run: npm run test:integration
+      - run: npm run test:ingestion
